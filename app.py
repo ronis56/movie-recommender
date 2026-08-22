@@ -1,16 +1,17 @@
 import os
 import pickle
 from difflib import get_close_matches
-
+from dotenv import load_dotenv
 import requests
 from flask import Flask, jsonify, render_template, request
 
+load_dotenv()
 
 app = Flask(__name__)
 
 
 # ============================================================
-# LOAD YOUR EXISTING MODEL
+# LOAD EXISTING MODEL
 # ============================================================
 
 with open("movie_list.pkl", "rb") as f:
@@ -25,7 +26,6 @@ with open("similarity.pkl", "rb") as f:
 # ============================================================
 
 OMDB_API_KEY = os.getenv("OMDB_API_KEY", "").strip()
-
 OMDB_BASE = "https://www.omdbapi.com/"
 
 
@@ -33,7 +33,6 @@ OMDB_BASE = "https://www.omdbapi.com/"
 # SIMPLE CACHE
 # ============================================================
 
-# Avoid requesting the same movie repeatedly
 poster_cache = {}
 
 
@@ -42,6 +41,7 @@ poster_cache = {}
 # ============================================================
 
 def find_movie_index(title):
+    """Find the closest movie title in the existing dataset."""
 
     if not title:
         return None
@@ -50,16 +50,19 @@ def find_movie_index(title):
 
     titles = movies["title"].astype(str).tolist()
 
-    lower_titles = [
-        t.lower()
-        for t in titles
-    ]
+    lower_titles = [t.lower() for t in titles]
 
+    # --------------------------------------------------------
     # Exact match
+    # --------------------------------------------------------
+
     if query in lower_titles:
         return lower_titles.index(query)
 
-    # Close match
+    # --------------------------------------------------------
+    # Close/fuzzy match
+    # --------------------------------------------------------
+
     matches = get_close_matches(
         query,
         lower_titles,
@@ -70,7 +73,10 @@ def find_movie_index(title):
     if matches:
         return lower_titles.index(matches[0])
 
+    # --------------------------------------------------------
     # Contains match
+    # --------------------------------------------------------
+
     contains = [
         i
         for i, t in enumerate(lower_titles)
@@ -85,15 +91,23 @@ def find_movie_index(title):
 # ============================================================
 
 def omdb_get(params):
+    """
+    Send a request to OMDb.
+
+    Example:
+        omdb_get({
+            "t": "Inception",
+            "type": "movie"
+        })
+    """
 
     if not OMDB_API_KEY:
-
         print("ERROR: OMDB_API_KEY is not configured.")
-
         return None
 
     params = dict(params)
 
+    # Add API key
     params["apikey"] = OMDB_API_KEY
 
     try:
@@ -101,18 +115,23 @@ def omdb_get(params):
         response = requests.get(
             OMDB_BASE,
             params=params,
-            timeout=8
+            timeout=10
         )
+
+        print("OMDb status:", response.status_code)
 
         response.raise_for_status()
 
         data = response.json()
 
+        print("OMDb response:", data)
+
+        # OMDb itself can return HTTP 200 with Response=False
         if data.get("Response") == "False":
 
             print(
                 "OMDb error:",
-                data.get("Error")
+                data.get("Error", "Unknown error")
             )
 
             return None
@@ -128,22 +147,58 @@ def omdb_get(params):
 
         return None
 
+    except ValueError as e:
+
+        print(
+            "OMDb JSON error:",
+            e
+        )
+
+        return None
+
 
 # ============================================================
 # GET POSTER + MOVIE DETAILS
 # ============================================================
 
 def poster_for_title(title):
+    """
+    Get poster and movie details from OMDb.
+    """
 
-    cache_key = title.lower().strip()
+    cache_key = str(title).lower().strip()
 
     # --------------------------------------------------------
     # Check cache
     # --------------------------------------------------------
 
     if cache_key in poster_cache:
-
         return poster_cache[cache_key]
+
+    # --------------------------------------------------------
+    # Default result
+    # --------------------------------------------------------
+
+    result = {
+        "poster": "https://via.placeholder.com/500x750?text=No+Poster",
+        "overview": "No movie details are available.",
+        "year": "",
+        "rating": None
+    }
+
+    # --------------------------------------------------------
+    # Check API key
+    # --------------------------------------------------------
+
+    if not OMDB_API_KEY:
+
+        print(
+            "ERROR: OMDB_API_KEY is missing."
+        )
+
+        poster_cache[cache_key] = result
+
+        return result
 
     # --------------------------------------------------------
     # Request OMDb
@@ -156,24 +211,10 @@ def poster_for_title(title):
     })
 
     # --------------------------------------------------------
-    # OMDb failed
+    # API failed
     # --------------------------------------------------------
 
     if not data:
-
-        result = {
-
-            "poster":
-                "https://via.placeholder.com/"
-                "500x750?text=No+Poster",
-
-            "overview":
-                "No movie details are available.",
-
-            "year": "",
-
-            "rating": None
-        }
 
         poster_cache[cache_key] = result
 
@@ -222,23 +263,30 @@ def poster_for_title(title):
             rating = None
 
     # --------------------------------------------------------
-    # Build result
+    # Overview
+    # --------------------------------------------------------
+
+    overview = data.get("Plot")
+
+    if not overview or overview == "N/A":
+
+        overview = "No overview available."
+
+    # --------------------------------------------------------
+    # Final result
     # --------------------------------------------------------
 
     result = {
-
         "poster": poster,
-
-        "overview":
-            data.get("Plot")
-            or "No overview available.",
-
+        "overview": overview,
         "year": year,
-
         "rating": rating
     }
 
-    # Save in cache
+    # --------------------------------------------------------
+    # Save to cache
+    # --------------------------------------------------------
+
     poster_cache[cache_key] = result
 
     return result
@@ -249,12 +297,19 @@ def poster_for_title(title):
 # ============================================================
 
 def build_recommendations(index, limit=10):
+    """
+    Get the most similar movies using the EXISTING
+    similarity matrix.
+    """
 
     distances = list(
         enumerate(similarity[index])
     )
 
-    # Highest similarity first
+    # --------------------------------------------------------
+    # Sort highest similarity first
+    # --------------------------------------------------------
+
     distances = sorted(
         distances,
         key=lambda x: x[1],
@@ -264,6 +319,10 @@ def build_recommendations(index, limit=10):
     result = []
 
     seen = set()
+
+    # --------------------------------------------------------
+    # Process movies
+    # --------------------------------------------------------
 
     for movie_index, score in distances:
 
@@ -275,8 +334,8 @@ def build_recommendations(index, limit=10):
             movies.iloc[movie_index]["title"]
         )
 
-        # Remove duplicates
-        key = title.lower()
+        # Remove duplicate titles
+        key = title.lower().strip()
 
         if key in seen:
             continue
@@ -289,6 +348,10 @@ def build_recommendations(index, limit=10):
 
         info = poster_for_title(title)
 
+        # ----------------------------------------------------
+        # Add recommendation
+        # ----------------------------------------------------
+
         result.append({
 
             "title": title,
@@ -299,9 +362,13 @@ def build_recommendations(index, limit=10):
             ),
 
             **info
+
         })
 
-        # Top 10
+        # ----------------------------------------------------
+        # Stop after TOP 10
+        # ----------------------------------------------------
+
         if len(result) >= limit:
             break
 
@@ -337,20 +404,30 @@ def search_movies():
 
     titles = movies["title"].astype(str).tolist()
 
+    # --------------------------------------------------------
     # Titles starting with query
+    # --------------------------------------------------------
+
     starts = [
         t
         for t in titles
         if t.lower().startswith(q)
     ]
 
+    # --------------------------------------------------------
     # Titles containing query
+    # --------------------------------------------------------
+
     contains = [
         t
         for t in titles
         if q in t.lower()
         and t not in starts
     ]
+
+    # --------------------------------------------------------
+    # Return maximum 8 suggestions
+    # --------------------------------------------------------
 
     return jsonify(
         (starts + contains)[:8]
@@ -369,7 +446,21 @@ def recommend():
         ""
     ).strip()
 
-    # Find movie
+    # --------------------------------------------------------
+    # Validate title
+    # --------------------------------------------------------
+
+    if not title:
+
+        return jsonify({
+            "ok": False,
+            "message": "Please enter a movie title."
+        }), 400
+
+    # --------------------------------------------------------
+    # Find movie in YOUR DATASET
+    # --------------------------------------------------------
+
     index = find_movie_index(title)
 
     if index is None:
@@ -380,30 +471,122 @@ def recommend():
 
             "message":
                 f'Movie "{title}" was not found '
-                'in the dataset.'
+                "in the dataset."
 
         }), 404
 
-    # Actual title in dataset
+    # --------------------------------------------------------
+    # Get actual title from dataset
+    # --------------------------------------------------------
+
     selected_title = str(
         movies.iloc[index]["title"]
     )
 
-    # Generate Top 10
+    # --------------------------------------------------------
+    # Generate recommendations
+    # --------------------------------------------------------
+
     recommendations = build_recommendations(
         index,
         10
     )
 
+    # --------------------------------------------------------
+    # Return JSON
+    # --------------------------------------------------------
+
     return jsonify({
 
         "ok": True,
 
-        "selected":
-            selected_title,
+        "selected": selected_title,
 
-        "recommendations":
-            recommendations
+        "recommendations": recommendations
+
+    })
+
+
+# ============================================================
+# API KEY TEST ROUTE
+# ============================================================
+
+@app.get("/api/test-omdb")
+def test_omdb():
+
+    """
+    Test OMDb independently.
+
+    Open:
+        http://127.0.0.1:5000/api/test-omdb
+    """
+
+    if not OMDB_API_KEY:
+
+        return jsonify({
+
+            "ok": False,
+
+            "message":
+                "OMDB_API_KEY is not configured."
+
+        }), 500
+
+    data = omdb_get({
+
+        "t": "Inception",
+
+        "type": "movie",
+
+        "plot": "short"
+
+    })
+
+    if not data:
+
+        return jsonify({
+
+            "ok": False,
+
+            "message":
+                "OMDb request failed."
+
+        }), 500
+
+    return jsonify({
+
+        "ok": True,
+
+        "title": data.get("Title"),
+
+        "year": data.get("Year"),
+
+        "poster": data.get("Poster"),
+
+        "rating": data.get("imdbRating"),
+
+        "overview": data.get("Plot")
+
+    })
+
+
+# ============================================================
+# HEALTH CHECK
+# ============================================================
+
+@app.get("/health")
+def health():
+
+    return jsonify({
+
+        "status": "ok",
+
+        "model_loaded": True,
+
+        "omdb_configured": bool(
+            OMDB_API_KEY
+        )
+
     })
 
 
@@ -425,4 +608,5 @@ if __name__ == "__main__":
         ),
 
         debug=False
+
     )
