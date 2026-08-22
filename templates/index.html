@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CineMatch — Movie Recommender</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="background-glow"></div>
+
+    <header class="navbar">
+        <div class="logo">Cine<span>Match</span></div>
+        <div class="nav-pill">AI Movie Recommender</div>
+    </header>
+
+    <main>
+        <section class="hero">
+            <p class="eyebrow">CONTENT-BASED RECOMMENDATIONS</p>
+            <h1>Find your next<br><span>favorite movie.</span></h1>
+            <p class="subtitle">
+                Search for a movie you love and get the top 10 movies
+                most similar to it.
+            </p>
+
+            <div class="search-wrap">
+                <div class="search-box">
+                    <span class="search-icon">⌕</span>
+                    <input id="movieInput" type="text"
+                           placeholder="Search a movie, e.g. Avatar..."
+                           autocomplete="off">
+                    <button id="searchBtn">Recommend</button>
+                </div>
+                <div id="suggestions" class="suggestions hidden"></div>
+            </div>
+
+            <div id="status" class="status"></div>
+        </section>
+
+        <section id="resultsSection" class="results-section hidden">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">BASED ON YOUR SEARCH</p>
+                    <h2 id="selectedMovie"></h2>
+                </div>
+                <div class="result-count">TOP 10</div>
+            </div>
+
+            <div id="moviesGrid" class="movie-grid"></div>
+        </section>
+    </main>
+
+    <footer>
+        <p>Powered by your content-based similarity model + TMDB movie data.</p>
+    </footer>
+
+    <script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>
